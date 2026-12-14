@@ -1,0 +1,18 @@
+{
+  "algorithm": "sha256",
+  "directory": "/content/similarity-check/data/splits",
+  "files": {
+    "train.csv": {
+      "sha256": "4f871a878f641f966f081ce48fd6f7b9f6681d2f77df9515f4a3b4a5722f9d18",
+      "bytes": 74761173
+    },
+    "val.csv": {
+      "sha256": "ce21dd2a10fc25ca99c8afca3f4d7c961eaf21c7149bb78a17c0ff111c175613",
+      "bytes": 9365251
+    },
+    "test.csv": {
+      "sha256": "33948141bef43417747a7b0da8c48f5f1e7bb88de9de4f7940fec6553329907a",
+      "bytes": 9274667
+    }
+  }
+}

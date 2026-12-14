@@ -1,0 +1,22 @@
+{
+  "splits": "data/splits",
+  "output": "/content/drive/MyDrive/similarity-check/e5_122_weighted",
+  "model": "hfl/chinese-roberta-wwm-ext",
+  "epochs": 5,
+  "batch_size": 32,
+  "accum": 4,
+  "max_length": 256,
+  "lr": 2e-05,
+  "seed": 42,
+  "weighted": true,
+  "device": "cuda",
+  "gpu": "Tesla T4",
+  "class_weights": [
+    1.0,
+    3.974273920059204
+  ],
+  "train_labels": {
+    "0": 328589,
+    "1": 82679
+  }
+}
