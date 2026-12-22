@@ -1,0 +1,4 @@
+# Linux CPU deployment: keep the CPU build pinned even with a default PyPI mirror.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.7.1+cpu
+-r requirements.txt

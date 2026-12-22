@@ -1,5 +1,7 @@
 .DS_Store
 .cache/
+__pycache__/
+*.pyc
 *.lock
 *.pt
 *.bin
