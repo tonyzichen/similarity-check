@@ -1,19 +1,23 @@
-# 智卷有方重复度 HTTP 服务
+# 智卷有方重复度 REST 与 MCP 服务
 
-实现《10.国赛技术优化方案》§2.2 的 P0 接口。只比较两道题干；Embedding 召回、权限题池、业务开关和失败降级由智卷有方处理。当前仓库没有难度模型，未提供难度接口；§2.2.1 批量接口属于 P1，本次保留单对接口基线。
+实现《10.国赛技术优化方案》§2.2 的单题对比较。Embedding 召回、权限题池、业务开关和失败降级由智卷有方处理。仓库未提供难度模型或难度接口。MCP 仅提供单题对工具，批量查重继续走智卷有方原有的 REST 调用链。
 
 ## 安装和启动
 
-以下命令在仓库根目录执行，建议 Python 3.11/3.12 和独立虚拟环境。先按设备安装 PyTorch（CUDA 使用对应官方 wheel），再安装服务依赖：
+以下命令在仓库根目录执行，建议 Python 3.12。MCP 使用官方 Python SDK `mcp==2.4.0`，要求 Python 3.11 或更新版本（与 `difficulty-classification` 保持一致）。先按设备安装 PyTorch（CUDA 使用对应官方 wheel），再用启动服务的同一个 `python3` 安装依赖。
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install 'torch>=2.7'
-python -m pip install -r web/requirements.txt
-
+python3 -m pip install -r web/requirements.txt
 python3 -m web.serve --token 'your-api-token' --port 8001
 ```
+
+macOS 使用 Homebrew 的 Python 时，可把依赖装到当前账号的用户包目录，随后直接用同一条启动命令。
+
+```bash
+python3 -m pip install --user --break-system-packages -r web/requirements.txt
+```
+
+若启动时出现 `ModuleNotFoundError: No module named 'mcp'`，用 `python3 -m pip show mcp` 检查当前解释器能否找到 SDK。
 
 Linux 无 GPU 的服务器使用固定 CPU 构建的依赖入口，确保安装依赖与启动服务使用同一个 Python：
 
@@ -23,7 +27,7 @@ python3 -m pip install --no-cache-dir -r web/requirements-cpu.txt
 python3 -c "import torch; print(torch.__version__)"
 ```
 
-Python 3.9 环境可使用上述 2.7.1 版本；该版本 Linux x86_64 CPU wheel 要求 glibc 2.28 或更新。若安装提示找不到匹配版本，先检查 `python3 --version`、`uname -m` 和 `ldd --version`，不能仅凭 CentOS 名称确定兼容性。新部署仍建议 Python 3.11/3.12。
+Python 3.9/3.10 环境继续提供 REST 和健康检查。启用 MCP 时需使用 Python 3.11+ 安装依赖并启动服务。上述 PyTorch 2.7.1 Linux x86_64 CPU wheel 要求 glibc 2.28 或更新。若安装提示找不到匹配版本，先检查 `python3 --version`、`uname -m` 和 `ldd --version`。
 
 若服务器尚未同步 `requirements-cpu.txt`，可以先执行 `python3 -m pip install --no-cache-dir 'torch==2.7.1+cpu' --index-url https://download.pytorch.org/whl/cpu`，成功后再安装 `web/requirements.txt`。CPU 构建满足其 `torch>=2.7` 要求；不要加 `--upgrade` 升级整套依赖，否则可能重新选择通用构建。CPU 部署后续更新也应使用 `requirements-cpu.txt`。
 
@@ -35,7 +39,7 @@ Python 3.9 环境可使用上述 2.7.1 版本；该版本 Linux x86_64 CPU wheel
 
 同机器联调地址为 `http://127.0.0.1:8001`。其他机器访问时，在内网配置监听地址/反向代理；正式接入按契约通过反向代理提供 HTTPS，配置服务端证书和访问控制。代理请求体限制建议与服务保持一致，调用方超时应包含排队和推理时间。此仓库不包含生产域名、证书或智卷有方 Spring Boot 端的配置修改。
 
-## 调用
+## REST 调用
 
 ```bash
 curl http://127.0.0.1:8001/healthz
@@ -81,6 +85,86 @@ curl -X POST http://127.0.0.1:8001/v1/question-pairs/compare \
 
 所有判重响应禁止 HTTP 缓存；503 附带 `Retry-After: 1`。Spring Boot 每次调用传入 Bearer 请求头，核对响应 ID、`code`、布尔判定及模型版本。重试沿用原 UUID 和原题干；失败不能按成功的非重复结果使用或长期缓存。`GET /healthz` 无需凭据，模型加载完成后返回 `status` 和 `model_version`。交互文档为 `/docs`，OpenAPI 为 `/openapi.json`。
 
+## MCP 调用
+
+服务使用同一进程和启动命令。设置 `DUPLICATE_API_TOKEN` 后运行 `python3 -m web.serve --port 8001`，本机 MCP 地址为 `http://127.0.0.1:8001/mcp`。使用 Streamable HTTP，支持 `2025-11-25`。每个请求都要带 `Authorization: Bearer …`，包括初始化通知和工具列表。服务端调用请省略 `Origin`。MCP 使用无状态传输，无需保存 `Mcp-Session-Id`。反向代理应保留 `/mcp` 路径并转发 `Authorization`、`Accept` 和 `MCP-Protocol-Version`。
+
+下面使用环境变量中的凭据和示例题干。初始化后使用返回的 `result.protocolVersion` 作为后续请求的协议版本。
+
+```bash
+mcp_url=http://127.0.0.1:8001/mcp
+mcp_post() {
+  curl -sS "$mcp_url" \
+    -H "Authorization: Bearer ${DUPLICATE_API_TOKEN:?请先配置测试凭据}" \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    "$@"
+}
+
+mcp_post --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1.0"}}}'
+# 此处假定 initialize 返回的 result.protocolVersion 为 2025-11-25。
+version_header='MCP-Protocol-Version: 2025-11-25'
+mcp_post -H "$version_header" --data '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+mcp_post -H "$version_header" --data '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+mcp_post -H "$version_header" --data '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"compare_question_pair","arguments":{"id":"3c539a98-49c4-4c31-a94e-721f0a6ed8f2","text_a":"什么是机会成本？","text_b":"机会成本的含义是什么？"}}}'
+```
+
+`notifications/initialized` 返回 HTTP 202，`tools/list` 返回唯一工具 `compare_question_pair`。工具成功时，`result.structuredContent` 和 REST 响应使用相同字段，`result.content` 同时提供文本形式的 JSON。下例省略文本副本，分数和模型版本仅为示例。
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "isError": false,
+    "structuredContent": {
+      "id": "3c539a98-49c4-4c31-a94e-721f0a6ed8f2",
+      "code": "OK",
+      "message": "判重完成",
+      "data": {
+        "is_duplicate": true,
+        "duplicate_score": 0.91,
+        "threshold": 0.06388290971517563,
+        "model_version": "duplicate-e5_122-<artifact-sha256-prefix>"
+      }
+    }
+  }
+}
+```
+
+调用失败时检查 `result.isError` 和 `result.structuredContent.code`。工具错误通常以 HTTP 200 返回，`data` 为 `null`。沿用上表错误码，例如同一 UUID 对应不同题干时返回 `IDEMPOTENCY_KEY_REUSED`，未知工具返回 `UNKNOWN_TOOL`。缺少或无效凭据在 HTTP 层返回 401，HTTP 正文超限返回 413，格式错误的 JSON-RPC 消息使用协议错误。重试可在 REST 和 MCP 之间切换，须沿用原 UUID 和原题干。
+
+### Java MCP SDK 0.18.3
+
+Maven 坐标为 `io.modelcontextprotocol.sdk:mcp:0.18.3`。用服务根地址构造传输，指定 `/mcp`，并通过请求构建器为每次请求设置同一 Bearer 凭据。下例在 JDK 17+ 中执行。
+
+```java
+import io.modelcontextprotocol.client.McpClient;
+import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+
+var transport = HttpClientStreamableHttpTransport.builder("http://127.0.0.1:8001")
+    .endpoint("/mcp")
+    .customizeRequest(request -> request.header(
+        "Authorization", "Bearer " + System.getenv("DUPLICATE_API_TOKEN")))
+    .build();
+try (var client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(30)).build()) {
+    var protocolVersion = client.initialize().protocolVersion();
+    var tools = client.listTools().tools();
+    var call = client.callTool(new CallToolRequest("compare_question_pair", Map.of(
+        "id", UUID.randomUUID().toString(),
+        "text_a", "什么是机会成本？",
+        "text_b", "机会成本的含义是什么？")));
+    var result = (Map<?, ?>) call.structuredContent();
+    if (Boolean.TRUE.equals(call.isError())) {
+        throw new IllegalStateException(String.valueOf(result.get("code")));
+    }
+}
+```
+
 ## 模型与配置
 
 | 环境变量 | 默认值 | 说明 |
@@ -110,4 +194,6 @@ python -m unittest discover -s web/tests -v
 python -m unittest discover -s tests -v
 ```
 
-接口测试使用可控预测器，不训练或加载真实模型，覆盖响应契约、重试、重启、冲突、非法输入、鉴权、失败后重试、阈值边界和并发上限。真实权重加载及实际分数需要启动服务调用验证，不以测试预测器的分数作为模型效果证据。
+接口测试使用可控预测器，覆盖 REST 契约和 MCP 初始化、工具发现、鉴权、输入上限、结果一致性及并发上限。跨协议测试验证先 REST 后 MCP 使用同一 UUID 和题干时只推理一次，以及同一 UUID 变更题干时返回冲突。
+
+本次使用 Python 3.12.16 和 MCP Python SDK 2.4.0 完成验证。原有 Web 测试 17 项、新增 MCP 测试 8 项、模型实验测试 21 项均通过。以 CPU 启动实际模型服务后，使用 Java MCP SDK 0.18.3（JDK 17）协商到 `2025-11-25`，通过工具列表、MCP 推理、REST 结果重放一致性、同 ID 冲突和无凭据 HTTP 401 检查。另用 Python 3.9.6 和测试预测器验证了 REST 判重、鉴权和健康检查。

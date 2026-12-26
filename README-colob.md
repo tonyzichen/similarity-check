@@ -12,13 +12,12 @@ from google.colab import drive
 drive.mount("/content/drive")
 ```
 
-## 2. 获取代码和数据
+## 2. 从 GitHub 获取代码和数据
 
-请将仓库克隆到 `/content/similarity-check`，例如：
+仓库公开，可以直接克隆。
 
 ```python
-REPO_URL = ""  # 填写你的仓库地址
-!git clone {REPO_URL} /content/similarity-check
+!git clone https://github.com/tonyzichen/similarity-check.git /content/similarity-check
 ```
 
 同一运行时已有 `/content/similarity-check` 时，跳过克隆单元。
